@@ -139,6 +139,81 @@ def send_google_chat_message(message, webhook_url):
     except Exception as e:
         print(f"Google Chat Send Exception: {e}")
 
+
+def _as_dict(value):
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    if hasattr(value, 'model_dump'):
+        try:
+            return value.model_dump()
+        except Exception:
+            pass
+    if hasattr(value, 'to_dict'):
+        try:
+            return value.to_dict()
+        except Exception:
+            pass
+    if hasattr(value, '__dict__'):
+        try:
+            return dict(value.__dict__)
+        except Exception:
+            pass
+    return {}
+
+def print_apify_token_statuses():
+    print("\nApify token status:")
+    if not APIFY_TOKENS:
+        print("  No APIFY_TOKENS configured")
+        return
+
+    for idx, apify_token in enumerate(APIFY_TOKENS, start=1):
+        suffix = apify_token[-4:] if apify_token else "----"
+        masked = f"...{suffix}"
+
+        if not apify_token or "insert_" in apify_token:
+            print(f"  [{idx}] Token {masked}: SKIP (empty/placeholder)")
+            continue
+
+        try:
+            client = ApifyClient(apify_token)
+            me_raw = client.user('me').get()
+            limits_raw = client.user('me').limits()
+
+            me = _as_dict(me_raw)
+            limits = _as_dict(limits_raw)
+
+            account_name = me.get('username') or me.get('name') or me.get('id') or '-'
+
+            monthly_usage_usd = (
+                limits.get('monthlyUsageUsd')
+                or limits.get('currentUsageUsd')
+                or ((limits.get('usage') or {}).get('monthlyUsageUsd') if isinstance(limits.get('usage'), dict) else None)
+                or ((limits.get('current') or {}).get('monthlyUsageUsd') if isinstance(limits.get('current'), dict) else None)
+            )
+            max_monthly_usage_usd = (
+                limits.get('maxMonthlyUsageUsd')
+                or ((limits.get('limits') or {}).get('maxMonthlyUsageUsd') if isinstance(limits.get('limits'), dict) else None)
+            )
+
+            usage_text = "N/A"
+            if isinstance(monthly_usage_usd, (int, float)):
+                usage_text = f"{monthly_usage_usd:.4f}$"
+
+            limit_text = "N/A"
+            if isinstance(max_monthly_usage_usd, (int, float)):
+                limit_text = f"{max_monthly_usage_usd:.4f}$"
+
+            remaining_text = "N/A"
+            if isinstance(monthly_usage_usd, (int, float)) and isinstance(max_monthly_usage_usd, (int, float)):
+                remaining_usd = max(max_monthly_usage_usd - monthly_usage_usd, 0.0)
+                remaining_text = f"{remaining_usd:.4f}$"
+
+            print(f"  [{idx}] Token {masked}: READY | account={account_name} | used={usage_text} | limit={limit_text} | remaining={remaining_text}")
+        except Exception as e:
+            err = str(e).replace('\n', ' | ')
+            print(f"  [{idx}] Token {masked}: ERROR | {err[:160]}")
 def generate_summary_message(name_group, p_list, raw, unique, dup):
     if not raw and not unique: return None
     msg = f"Scraped data from Scraper ({name_group})\n"
@@ -390,6 +465,7 @@ def main():
 
     scanned_memory = set()
     print(f"\nSCRAPER BOT ONLINE")
+    print_apify_token_statuses()
 
     while True:
         try:
